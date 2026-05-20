@@ -1,86 +1,114 @@
 import streamlit as st
-        st.markdown("---")
+import joblib
+import numpy as np
+from scipy.signal import welch
+import mne
+import tempfile
+import os
 
-        # ====================================================
-        # EEG SIGNAL GRAPH
-        # ====================================================
+# Load model
+model = joblib.load("xgboost_model.pkl")
+scaler = joblib.load("scaler.pkl")
 
-        st.subheader("📈 EEG Signal Visualization")
+labels = {
+    0: "Wake",
+    1: "N1",
+    2: "N2",
+    3: "Deep Sleep",
+    4: "REM"
+}
 
-        signal_df = pd.DataFrame({
-            "Samples": np.arange(len(signal)),
-            "Amplitude": signal
-        })
+# Title
+st.title("🧠 AI Sleep Stage Detection System")
 
-        fig_signal = px.line(
-            signal_df,
-            x="Samples",
-            y="Amplitude",
-            title="EEG Signal"
+st.write(
+    "End Semester Project using EEG Signal Processing and XGBoost"
+)
+
+# Upload
+uploaded_file = st.file_uploader(
+    "Upload EDF File",
+    type=["edf"]
+)
+
+if uploaded_file is not None:
+
+    st.info("Processing EEG file...")
+
+    temp_path = None
+
+    try:
+
+        with tempfile.NamedTemporaryFile(
+            delete=False,
+            suffix=".edf"
+        ) as tmp:
+
+            tmp.write(uploaded_file.read())
+
+            temp_path = tmp.name
+
+        raw = mne.io.read_raw_edf(
+            temp_path,
+            preload=True,
+            verbose=False
         )
 
-        st.plotly_chart(fig_signal, use_container_width=True)
+        signal = raw.get_data(
+            start=0,
+            stop=3000
+        )[0]
 
-        # ====================================================
-        # FREQUENCY BANDS CHART
-        # ====================================================
-
-        st.subheader("📉 Brainwave Band Power")
-
-        band_df = pd.DataFrame({
-            "Band": ["Delta", "Theta", "Alpha", "Beta"],
-            "Power": [delta, theta, alpha, beta]
-        })
-
-        fig_band = px.bar(
-            band_df,
-            x="Band",
-            y="Power",
-            title="Frequency Band Distribution"
+        freqs, psd = welch(
+            signal,
+            fs=raw.info['sfreq']
         )
 
-        st.plotly_chart(fig_band, use_container_width=True)
+        delta = np.mean(
+            psd[(freqs >= 0.5) & (freqs < 4)]
+        )
 
-        # ====================================================
-        # FEATURE TABLE
-        # ====================================================
+        theta = np.mean(
+            psd[(freqs >= 4) & (freqs < 8)]
+        )
 
-        st.subheader("🧮 Extracted Features")
+        alpha = np.mean(
+            psd[(freqs >= 8) & (freqs < 13)]
+        )
 
-        feature_table = pd.DataFrame({
-            "Feature": [
-                "Mean",
-                "Standard Deviation",
-                "Variance",
-                "Delta",
-                "Theta",
-                "Alpha",
-                "Beta"
-            ],
-            "Value": [
-                np.mean(signal),
-                np.std(signal),
-                np.var(signal),
-                delta,
-                theta,
-                alpha,
-                beta
-            ]
-        })
+        beta = np.mean(
+            psd[(freqs >= 13) & (freqs < 30)]
+        )
 
-        st.dataframe(feature_table)
+        features = [[
+            np.mean(signal),
+            np.std(signal),
+            np.var(signal),
+            delta,
+            theta,
+            alpha,
+            beta
+        ]]
 
-        # ====================================================
-        # FINAL STATUS
-        # ====================================================
+        X_scaled = scaler.transform(features)
 
-        st.success("Sleep Stage Prediction Completed Successfully")
+        prediction = model.predict(X_scaled)[0]
+
+        result = labels.get(
+            int(prediction),
+            "Unknown"
+        )
+
+        st.success(
+            f"Predicted Sleep Stage: {result}"
+        )
 
     except Exception as e:
 
-        st.error(f"Error: {str(e)}")
+        st.error(str(e))
 
     finally:
 
         if temp_path and os.path.exists(temp_path):
+
             os.remove(temp_path)
